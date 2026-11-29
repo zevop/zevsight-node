@@ -92,5 +92,6 @@ jobs:
           v="${{ steps.version.outputs.to }}"
           git add package.json package-lock.json
           git commit -m "Release @zevsight/node $v"
-          git tag "v$v"
-          git push origin HEAD:${{ github.ref_name }} --follow-tags
+          # Push the tag by name: --follow-tags only pushes annotated tags.
+          git tag -a "v$v" -m "v$v"
+          git push origin HEAD:${{ github.ref_name }} "v$v"
