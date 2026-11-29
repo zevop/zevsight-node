@@ -1,0 +1,96 @@
+name: Release
+
+# Run from the Actions tab ("Release" → "Run workflow") or:
+#   gh workflow run release.yml -f bump=patch
+#   gh workflow run release.yml -f bump=minor
+#   gh workflow run release.yml -f dry-run=true
+#
+# Publishing uses npm Trusted Publishing, like zevauth-sdk: npm trusts this
+# workflow's OIDC identity, so no npm token is stored anywhere, there is no
+# 2FA prompt, and every version gets a provenance statement. One-time setup
+# is in RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      dry-run:
+        description: Gate and pack only; publish, commit and tag nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      BUMP: ${{ inputs.bump }}
+      DRY_RUN: ${{ inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      # Trusted Publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+
+      - run: npm ci
+
+      - name: Gate
+        run: |
+          npm run build
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: Version
+        id: version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          from=$(node -p "require('./package.json').version")
+          npm version "$BUMP" --no-git-tag-version
+          to=$(node -p "require('./package.json').version")
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          {
+            echo "### @zevsight/node $from → $to"
+            [ "$DRY_RUN" = "true" ] && echo "Dry run: nothing published."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish
+        run: |
+          npm run build
+          if [ "$DRY_RUN" = "true" ]; then
+            npm publish --dry-run
+          else
+            npm publish --provenance --access public
+          fi
+
+      - name: Commit and tag
+        if: inputs.dry-run == false
+        run: |
+          v="${{ steps.version.outputs.to }}"
+          git add package.json package-lock.json
+          git commit -m "Release @zevsight/node $v"
+          git tag "v$v"
+          git push origin HEAD:${{ github.ref_name }} --follow-tags
