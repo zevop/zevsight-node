@@ -1,6 +1,6 @@
 {
   "name": "@zevsight/node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Send logs and heartbeats from Node.js to ZevSight. Includes a pino transport.",
   "license": "MIT",
   "author": "ZevOp",
@@ -9,24 +9,48 @@
     "type": "git",
     "url": "git+https://github.com/zevop/zevsight-node.git"
   },
-  "keywords": ["zevsight", "logging", "logs", "observability", "pino", "pino-transport", "heartbeat"],
+  "keywords": [
+    "zevsight",
+    "logging",
+    "logs",
+    "observability",
+    "pino",
+    "pino-transport",
+    "heartbeat"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": { "types": "./dist/index.d.mts", "default": "./dist/index.mjs" },
-      "require": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
     },
     "./pino": {
-      "import": { "types": "./dist/pino.d.mts", "default": "./dist/pino.mjs" },
-      "require": { "types": "./dist/pino.d.ts", "default": "./dist/pino.js" }
+      "import": {
+        "types": "./dist/pino.d.mts",
+        "default": "./dist/pino.mjs"
+      },
+      "require": {
+        "types": "./dist/pino.d.ts",
+        "default": "./dist/pino.js"
+      }
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "sideEffects": false,
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
@@ -46,5 +70,7 @@
     "typescript": "~5.9.0",
     "vitest": "^3.2.0"
   },
-  "publishConfig": { "access": "public" }
+  "publishConfig": {
+    "access": "public"
+  }
 }
