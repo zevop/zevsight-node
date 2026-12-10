@@ -56,6 +56,20 @@ How pino lines are mapped:
 If you renamed pino's keys, pass `messageKey` or `errorKey` in the target's
 options.
 
+The transport runs in pino's worker thread, which never sees your process's
+signals. Add one line after creating the logger so the last lines are sent
+when the process gets `SIGTERM` or `SIGINT` (see [Shutdown](#shutdown)):
+
+```ts
+import { flushOnSignals } from '@zevsight/node/pino';
+
+const logger = pino({ transport });
+flushOnSignals(logger);
+```
+
+With nestjs-pino: `flushOnSignals(PinoLogger.root)` once the app is created,
+for example in `main.ts` after `NestFactory.create`.
+
 ## Client
 
 ```ts
@@ -114,7 +128,7 @@ Pings never throw. Each resolves to `true` when ZevSight recorded it.
 | `environment` | `ZEVSIGHT_ENVIRONMENT`, then `NODE_ENV` | `production` |
 | `region` | `ZEVSIGHT_REGION` | `eu` (https://ingest.zevsight.com) |
 | `endpoint` | `ZEVSIGHT_ENDPOINT` | the region's ingest host |
-| `resource` | | none; attached to every line (version, region…) |
+| `resource` | | none; attached to every line (version, region…); searchable as `resource.<key>:` |
 | `flushIntervalMs` | | `1000` |
 | `maxBatchEvents` | | `500` (max 5000) |
 | `maxBatchBytes` | | `1048576` |
@@ -122,10 +136,20 @@ Pings never throw. Each resolves to `true` when ZevSight recorded it.
 | `maxRetries` | | `10` |
 | `maxRetryAfterMs` | | 5 minutes; a longer `Retry-After` (monthly quota reached) gives the batch up |
 | `requestTimeoutMs` | | `15000` |
-| `handleExit` | | `true`: flush on `beforeExit`, `SIGTERM`, `SIGINT` |
+| `handleExit` | | `true`: flush on `beforeExit`, `SIGTERM`, `SIGINT` (see [Shutdown](#shutdown)) |
 | `shutdownTimeoutMs` | | `5000` |
 | `onError(e)` | | prints at most one line per minute to stderr |
 | `onQuota(q)` | | none; called past 80% of the monthly quota |
+
+The environment variables are read by the client and by the pino transport
+(in its worker thread, which shares the process's environment), so setting
+`ZEVSIGHT_REGION` or `ZEVSIGHT_ENDPOINT` changes where every line goes, even
+when the code passes no option. Options win over variables.
+
+Resource attributes are searchable like attributes: `resource.<key>:value`
+in the explorer, the CLI and alert rules, and they appear in facets. Their
+values are stored as strings. Use `resource` for what describes the process
+(version, host, region) and attributes for what describes the line.
 
 Service and environment are made into slugs (`Checkout Service` becomes
 `checkout-service`), because ZevSight refuses anything else.
@@ -142,13 +166,26 @@ Service and environment are made into slugs (`Checkout Service` becomes
 
 ## Shutdown
 
-- **pino transport**: pino closes the transport when your process exits,
-  including after `process.exit()`, and the transport flushes what it holds
-  before closing.
-- **Client**: with `handleExit` (the default) the client flushes on
-  `beforeExit`, `SIGTERM` and `SIGINT`, for up to `shutdownTimeoutMs`. If
-  nothing else listens for the signal, it then exits the way Node would
-  have. In a short-lived script, `await zevsight.close()` at the end.
+- **Client**: with `handleExit` (the default), on `SIGTERM` or `SIGINT`:
+  - if your app also listens for the signal (a graceful drain, NestJS
+    `enableShutdownHooks`), the client sends what it holds and **keeps
+    sending** while your app shuts down. If the app re-raises the signal
+    once done, as NestJS does, the client sends the rest, then lets the
+    process exit by that signal.
+  - if nothing else listens, it sends everything (up to
+    `shutdownTimeoutMs`), then exits the way Node would have.
+
+  On `beforeExit` it sends what is left. If your shutdown ends with
+  `process.exit()`, call `await zevsight.close()` just before it. Turn
+  `handleExit` off only when something else owns the process's signals
+  and calls `close()` itself.
+- **pino transport**: pino closes the transport on a normal exit, including
+  after `process.exit()`, and the transport sends what it holds before
+  closing. A process killed by a signal runs no exit hooks, so pino never
+  closes it: call `flushOnSignals(logger)` once (above), or
+  `await flushTransport(logger)` last in your own shutdown. Both hand
+  pino's buffer to the worker and wait until it has sent everything.
+- **Short-lived scripts**: `await zevsight.close()` at the end.
 - A crash that kills the process (`SIGKILL`, out of memory) loses what was
   not yet sent: at most one flush interval of lines.
 

@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import zevsightTransport, { mapPinoLine } from '../src/pino';
+import zevsightTransport, { flushTransport, mapPinoLine } from '../src/pino';
 import { fromPinoLevel } from '../src/levels';
 
 describe('fromPinoLevel', () => {
@@ -117,5 +117,34 @@ describe('transport', () => {
     expect(received[1].body.fields.err.message).toBe('card declined');
     expect(received[1].body.fields.err.stack).toContain('card declined');
     expect(headers[0]!.authorization).toBe('Bearer zsi_test');
+  });
+
+  it('flushTransport sends what the worker holds without closing it', async () => {
+    received.length = 0;
+    const stream = await zevsightTransport({
+      apiKey: 'zsi_test',
+      endpoint: url,
+      service: 'checkout',
+      environment: 'test',
+      flushIntervalMs: 60_000, // only flushTransport can send this in time
+    });
+    const logger = pino({ base: { pid: 1, hostname: 'h' } }, stream);
+    logger.warn('shutting down');
+    expect(await flushTransport(logger, { timeoutMs: 3_000 })).toBe(true);
+    expect(received.map((e) => e.body.message)).toEqual(['shutting down']);
+
+    // Still accepting lines after a flush.
+    logger.info('drained');
+    expect(await flushTransport(null)).toBe(true);
+    expect(received.map((e) => e.body.message)).toEqual(['shutting down', 'drained']);
+
+    stream.end();
+    await new Promise((r) => stream.on('close', r));
+  });
+
+  it('flushTransport resolves false when no transport is running', async () => {
+    const t0 = Date.now();
+    expect(await flushTransport(undefined, { timeoutMs: 2_000 })).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(1_000);
   });
 });

@@ -555,17 +555,31 @@ function attrString(v: unknown): string {
 }
 
 // --- process exit ------------------------------------------------------------
+//
+// On SIGTERM/SIGINT the client flushes but does not close: an app that
+// listens for the signal itself (NestJS enableShutdownHooks, a graceful
+// HTTP drain) keeps logging while it shuts down, and those lines must still
+// go out. Only when nobody else handles the signal do we finish the job
+// Node would have done: send what is left, close, and exit by the signal.
+//
+// Our listener is prepended so it runs before the app's. That matters for
+// `process.once` handlers: Node removes a once-listener just before calling
+// it, so a listener running after it would count one fewer and could kill
+// the process in the middle of the app's shutdown.
 
 const clients = new Set<ZevSight>();
 let hooked = false;
+const SIGNALS: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
 
 function registerExitHooks(c: ZevSight): void {
   clients.add(c);
   if (hooked || typeof process === 'undefined' || typeof process.on !== 'function') return;
   hooked = true;
   process.on('beforeExit', onBeforeExit);
-  process.on('SIGTERM', onSignal);
-  process.on('SIGINT', onSignal);
+  for (const s of SIGNALS) {
+    if (typeof process.prependListener === 'function') process.prependListener(s, onSignal);
+    else process.on(s, onSignal);
+  }
 }
 
 function unregisterExitHooks(c: ZevSight): void {
@@ -573,8 +587,7 @@ function unregisterExitHooks(c: ZevSight): void {
   if (clients.size === 0 && hooked) {
     hooked = false;
     process.off('beforeExit', onBeforeExit);
-    process.off('SIGTERM', onSignal);
-    process.off('SIGINT', onSignal);
+    for (const s of SIGNALS) process.off(s, onSignal);
   }
 }
 
@@ -584,14 +597,27 @@ function onBeforeExit(): void {
   for (const c of clients) if (c.pending > 0) void c.flush();
 }
 
-let signalled = false;
+let exiting = false;
 function onSignal(signal: NodeJS.Signals): void {
-  if (signalled) return;
-  signalled = true;
   const all = [...clients];
+  if (process.listenerCount(signal) > 1) {
+    // The app handles this signal and will shut down on its own. Send what
+    // we hold now and keep accepting lines; beforeExit, close() or a
+    // re-raised signal (Nest re-raises once its hooks are done) sends the rest.
+    for (const c of all) void c.flush();
+    return;
+  }
+  if (exiting) return;
+  exiting = true;
   void Promise.all(all.map((c) => c.close())).finally(() => {
-    // We took over the signal by listening to it. If nobody else is
-    // listening, do what Node would have done: exit by that signal.
+    // close() removed our listener. If nobody else is listening, do what
+    // Node would have done: exit by that signal.
     if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
   });
+}
+
+/** For tests: forget hook state between cases. */
+export function _resetExitHooks(): void {
+  for (const c of [...clients]) unregisterExitHooks(c);
+  exiting = false;
 }
